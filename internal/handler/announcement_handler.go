@@ -1,116 +1,122 @@
 package handler
 
 import (
+	"errors"
 	"mis-content-service/internal/dto"
 	"mis-content-service/internal/service"
 	"mis-content-service/pkg/apperror"
 	"mis-content-service/pkg/response"
-	"net/http"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
 
 type AnnouncementHandler struct {
-	service service.AnnouncementService
+	svc service.AnnouncementService
 }
 
 func NewAnnouncementHandler(s service.AnnouncementService) *AnnouncementHandler {
-	return &AnnouncementHandler{service: s}
+	return &AnnouncementHandler{svc: s}
 }
 
 func (h *AnnouncementHandler) GetActive(c *gin.Context) {
-	data, err := h.service.GetActive()
+	data, err := h.svc.GetActive(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *AnnouncementHandler) GetAll(c *gin.Context) {
-	data, err := h.service.GetAll()
+	data, err := h.svc.GetAll(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *AnnouncementHandler) GetByID(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, "ID tidak valid"))
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
-
-	data, err := h.service.GetByID(id)
-	if err == apperror.ErrNotFound {
-		c.JSON(http.StatusNotFound, response.Error(404, err.Error()))
+	data, err := h.svc.GetByID(c.Request.Context(), id)
+	if errors.Is(err, apperror.ErrNotFound) {
+		response.NotFound(c)
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *AnnouncementHandler) Create(c *gin.Context) {
 	var req dto.AnnouncementRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, err.Error()))
+		response.ValidationError(c, map[string][]string{
+			"error": {err.Error()},
+		})
 		return
 	}
 
-	nik := c.GetString("nik")
-	data, err := h.service.Create(req, nik)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+	if err := h.svc.Create(c.Request.Context(), req); err != nil {
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, nil)
 }
 
 func (h *AnnouncementHandler) Update(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, "ID tidak valid"))
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
 
 	var req dto.AnnouncementRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, err.Error()))
+		response.ValidationError(c, map[string][]string{
+			"error": {err.Error()},
+		})
 		return
 	}
 
-	nik := c.GetString("nik")
-	data, err := h.service.Update(id, req, nik)
-	if err == apperror.ErrNotFound {
-		c.JSON(http.StatusNotFound, response.Error(404, err.Error()))
+	if err := h.svc.Update(c.Request.Context(), id, req); err != nil {
+		if errors.Is(err, apperror.ErrNotFound) {
+			response.NotFound(c)
+			return
+		}
+		response.Failed(c, err)
 		return
 	}
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
-		return
-	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, nil)
 }
 
 func (h *AnnouncementHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, "ID tidak valid"))
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
 
-	if err := h.service.Delete(id); err == apperror.ErrNotFound {
-		c.JSON(http.StatusNotFound, response.Error(404, err.Error()))
-		return
-	} else if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+	if err := h.svc.Delete(c.Request.Context(), id); err != nil {
+		if errors.Is(err, apperror.ErrNotFound) {
+			response.NotFound(c)
+			return
+		}
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success("Announcement berhasil dihapus"))
+	response.Success(c, nil)
+}
+
+func parseID(c *gin.Context) (uint64, bool) {
+	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
+	if err != nil || id == 0 {
+		response.NotFound(c)
+		return 0, false
+	}
+	return id, true
 }

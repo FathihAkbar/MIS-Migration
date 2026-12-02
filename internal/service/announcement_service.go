@@ -1,20 +1,20 @@
 package service
 
 import (
+	"context"
 	"mis-content-service/internal/dto"
 	"mis-content-service/internal/model"
 	"mis-content-service/internal/repository"
-	"mis-content-service/pkg/apperror"
 	"time"
 )
 
 type AnnouncementService interface {
-	GetActive() ([]dto.AnnouncementResponse, error)
-	GetAll() ([]dto.AnnouncementResponse, error)
-	GetByID(id uint64) (*dto.AnnouncementResponse, error)
-	Create(req dto.AnnouncementRequest, nik string) (*dto.AnnouncementResponse, error)
-	Update(id uint64, req dto.AnnouncementRequest, nik string) (*dto.AnnouncementResponse, error)
-	Delete(id uint64) error
+	GetActive(ctx context.Context) ([]dto.AnnouncementResponse, error)
+	GetAll(ctx context.Context) ([]dto.AnnouncementResponse, error)
+	GetByID(ctx context.Context, id uint64) (*dto.AnnouncementResponse, error)
+	Create(ctx context.Context, req dto.AnnouncementRequest) error
+	Update(ctx context.Context, id uint64, req dto.AnnouncementRequest) error
+	Delete(ctx context.Context, id uint64) error
 }
 
 type announcementService struct {
@@ -25,125 +25,102 @@ func NewAnnouncementService(repo repository.AnnouncementRepository) Announcement
 	return &announcementService{repo: repo}
 }
 
-func (s *announcementService) GetActive() ([]dto.AnnouncementResponse, error) {
-	announcements, err := s.repo.FindActive()
+func (s *announcementService) GetActive(ctx context.Context) ([]dto.AnnouncementResponse, error) {
+	rows, err := s.repo.FindActive(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return toAnnouncementResponses(announcements), nil
+	out := make([]dto.AnnouncementResponse, 0)
+	for _, r := range rows {
+		out = append(out, dto.NewAnnouncementResponse(r))
+	}
+	return out, nil
 }
 
-func (s *announcementService) GetAll() ([]dto.AnnouncementResponse, error) {
-	announcements, err := s.repo.FindAll()
+func (s *announcementService) GetAll(ctx context.Context) ([]dto.AnnouncementResponse, error) {
+	rows, err := s.repo.FindAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return toAnnouncementResponses(announcements), nil
+	out := make([]dto.AnnouncementResponse, 0)
+	for _, r := range rows {
+		out = append(out, dto.NewAnnouncementResponse(r))
+	}
+	return out, nil
 }
 
-func (s *announcementService) GetByID(id uint64) (*dto.AnnouncementResponse, error) {
-	a, err := s.repo.FindByID(id)
+func (s *announcementService) GetByID(ctx context.Context, id uint64) (*dto.AnnouncementResponse, error) {
+	row, err := s.repo.FindByID(ctx, id)
 	if err != nil {
-		return nil, apperror.ErrNotFound
+		return nil, err
 	}
-	resp := toAnnouncementResponse(a)
+	resp := dto.NewAnnouncementResponse(*row)
 	return &resp, nil
 }
 
-func (s *announcementService) Create(req dto.AnnouncementRequest, nik string) (*dto.AnnouncementResponse, error) {
-	isActive := uint8(1)
+func (s *announcementService) Create(ctx context.Context, req dto.AnnouncementRequest) error {
+	// Parse published_at
+	publishedAt, err := time.Parse("2006-01-02", req.PublishedAt)
+	if err != nil {
+		return err
+	}
+
+	isActive := int16(1)
 	if req.IsActive != nil {
 		isActive = *req.IsActive
 	}
+
 	sortOrder := 0
 	if req.SortOrder != nil {
 		sortOrder = *req.SortOrder
 	}
 
-	// Parse NIK ke uint64
-	var createdBy *uint64
-	// Di legacy created_by adalah bigint, kita skip konversi NIK untuk sekarang
-
-	a := &model.Announcement{
+	m := &model.Announcement{
 		TagType:     req.TagType,
 		Title:       req.Title,
 		Description: req.Description,
-		PublishedAt: req.PublishedAt,
+		PublishedAt: publishedAt,
 		IsActive:    isActive,
 		SortOrder:   sortOrder,
-		CreatedBy:   createdBy,
+		CreatedBy:   req.CreatedBy,
 	}
 
-	if err := s.repo.Create(a); err != nil {
-		return nil, err
-	}
-
-	resp := toAnnouncementResponse(a)
-	return &resp, nil
+	return s.repo.Create(ctx, m)
 }
 
-func (s *announcementService) Update(id uint64, req dto.AnnouncementRequest, nik string) (*dto.AnnouncementResponse, error) {
-	a, err := s.repo.FindByID(id)
+func (s *announcementService) Update(ctx context.Context, id uint64, req dto.AnnouncementRequest) error {
+	// Cek data ada
+	_, err := s.repo.FindByID(ctx, id)
 	if err != nil {
-		return nil, apperror.ErrNotFound
+		return err
 	}
 
-	a.TagType = req.TagType
-	a.Title = req.Title
-	a.Description = req.Description
-	a.PublishedAt = req.PublishedAt
+	// Parse published_at
+	publishedAt, err := time.Parse("2006-01-02", req.PublishedAt)
+	if err != nil {
+		return err
+	}
+
+	fields := map[string]any{
+		"tag_type":     req.TagType,
+		"title":        req.Title,
+		"description":  req.Description,
+		"published_at": publishedAt,
+	}
 
 	if req.IsActive != nil {
-		a.IsActive = *req.IsActive
+		fields["is_active"] = *req.IsActive
 	}
 	if req.SortOrder != nil {
-		a.SortOrder = *req.SortOrder
+		fields["sort_order"] = *req.SortOrder
+	}
+	if req.CreatedBy != nil {
+		fields["created_by"] = *req.CreatedBy
 	}
 
-	if err := s.repo.Update(a); err != nil {
-		return nil, err
-	}
-
-	resp := toAnnouncementResponse(a)
-	return &resp, nil
+	return s.repo.Update(ctx, id, fields)
 }
 
-func (s *announcementService) Delete(id uint64) error {
-	a, err := s.repo.FindByID(id)
-	if err != nil {
-		return apperror.ErrNotFound
-	}
-	return s.repo.Delete(a)
-}
-
-func toAnnouncementResponse(a *model.Announcement) dto.AnnouncementResponse {
-	resp := dto.AnnouncementResponse{
-		ID:          a.ID,
-		TagType:     a.TagType,
-		Title:       a.Title,
-		Description: a.Description,
-		PublishedAt: a.PublishedAt,
-		IsActive:    a.IsActive,
-		SortOrder:   a.SortOrder,
-		CreatedBy:   a.CreatedBy,
-	}
-
-	if a.CreatedAt != nil {
-		t := a.CreatedAt.In(time.FixedZone("Asia/Jakarta", 7*60*60)).Format("2006-01-02 15:04:05")
-		resp.CreatedAt = &t
-	}
-	if a.UpdatedAt != nil {
-		t := a.UpdatedAt.In(time.FixedZone("Asia/Jakarta", 7*60*60)).Format("2006-01-02 15:04:05")
-		resp.UpdatedAt = &t
-	}
-
-	return resp
-}
-
-func toAnnouncementResponses(list []model.Announcement) []dto.AnnouncementResponse {
-	result := make([]dto.AnnouncementResponse, 0)
-	for _, a := range list {
-		result = append(result, toAnnouncementResponse(&a))
-	}
-	return result
+func (s *announcementService) Delete(ctx context.Context, id uint64) error {
+	return s.repo.Delete(ctx, id)
 }

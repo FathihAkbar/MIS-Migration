@@ -8,31 +8,33 @@ import (
 	"mis-content-service/internal/repository"
 	"mis-content-service/internal/router"
 	"mis-content-service/internal/service"
+	"mis-content-service/pkg/response"
 )
 
 func main() {
-	// Load config
 	cfg := config.Load()
 
-	// Connect database
+	response.IsProduction = cfg.AppEnv == "production"
+
 	db := database.Connect(cfg)
 
-	// Repository
+	sqlDB, err := db.DB()
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer sqlDB.Close()
+
 	bannerRepo := repository.NewHomeBannerRepository(db)
 	announcementRepo := repository.NewAnnouncementRepository(db)
 
-	// Service
-	bannerService := service.NewHomeBannerService(bannerRepo, db)
+	bannerService := service.NewHomeBannerService(bannerRepo, db, cfg.UploadDir)
 	announcementService := service.NewAnnouncementService(announcementRepo)
 
-	// Handler
-	bannerHandler := handler.NewHomeBannerHandler(bannerService, cfg.UploadDir)
+	bannerHandler := handler.NewHomeBannerHandler(bannerService)
 	announcementHandler := handler.NewAnnouncementHandler(announcementService)
 
-	// Router
-	r := router.Setup(bannerHandler, announcementHandler)
+	r := router.Setup(bannerHandler, announcementHandler, cfg.UploadDir)
 
-	// Run server
 	log.Println("Server running on port", cfg.AppPort)
 	r.Run(":" + cfg.AppPort)
 }

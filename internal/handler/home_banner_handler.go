@@ -1,153 +1,166 @@
 package handler
 
 import (
+	"errors"
 	"mis-content-service/internal/dto"
+	"mis-content-service/internal/middleware"
 	"mis-content-service/internal/service"
 	"mis-content-service/pkg/apperror"
 	"mis-content-service/pkg/response"
-	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 )
 
 type HomeBannerHandler struct {
-	service   service.HomeBannerService
-	uploadDir string
+	svc service.HomeBannerService
 }
 
-func NewHomeBannerHandler(s service.HomeBannerService, uploadDir string) *HomeBannerHandler {
-	return &HomeBannerHandler{service: s, uploadDir: uploadDir}
+func NewHomeBannerHandler(s service.HomeBannerService) *HomeBannerHandler {
+	return &HomeBannerHandler{svc: s}
 }
 
 func (h *HomeBannerHandler) GetActive(c *gin.Context) {
-	data, err := h.service.GetActive()
+	data, err := h.svc.GetActive(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *HomeBannerHandler) GetAll(c *gin.Context) {
-	data, err := h.service.GetAll()
+	data, err := h.svc.GetAll(c.Request.Context())
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *HomeBannerHandler) GetByID(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, "ID tidak valid"))
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
-
-	data, err := h.service.GetByID(id)
-	if err == apperror.ErrNotFound {
-		c.JSON(http.StatusNotFound, response.Error(404, err.Error()))
+	data, err := h.svc.GetByID(c.Request.Context(), id)
+	if errors.Is(err, apperror.ErrNotFound) {
+		response.NotFound(c)
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *HomeBannerHandler) Create(c *gin.Context) {
 	var req dto.HomeBannerRequest
 	if err := c.ShouldBind(&req); err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, err.Error()))
+		response.ValidationError(c, map[string][]string{
+			"error": {err.Error()},
+		})
 		return
 	}
 
+	nik := c.GetString(middleware.CtxUserNIK)
 	file, _ := c.FormFile("background_image")
-	nik := c.GetString("nik")
 
-	data, err := h.service.Create(req, file, h.uploadDir, nik)
+	in := service.SaveBannerInput{
+		Title:       req.Title,
+		Description: req.Description,
+		ButtonLabel: req.ButtonLabel,
+		DocumentURL: req.DocumentURL,
+		IsActive:    0,
+		Image:       file,
+		UserNIK:     &nik,
+	}
+	if req.IsActive != nil {
+		in.IsActive = *req.IsActive
+	}
+
+	data, err := h.svc.Save(c.Request.Context(), in, nil)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *HomeBannerHandler) Update(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, "ID tidak valid"))
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
 
 	var req dto.HomeBannerRequest
 	if err := c.ShouldBind(&req); err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, err.Error()))
+		response.ValidationError(c, map[string][]string{
+			"error": {err.Error()},
+		})
 		return
 	}
 
+	nik := c.GetString(middleware.CtxUserNIK)
 	file, _ := c.FormFile("background_image")
-	nik := c.GetString("nik")
 
-	data, err := h.service.Update(id, req, file, h.uploadDir, nik)
-	if err == apperror.ErrNotFound {
-		c.JSON(http.StatusNotFound, response.Error(404, err.Error()))
+	in := service.SaveBannerInput{
+		Title:            req.Title,
+		Description:      req.Description,
+		ButtonLabel:      req.ButtonLabel,
+		DocumentURL:      req.DocumentURL,
+		IsActive:         0,
+		RemoveBackground: req.RemoveBackground != nil && *req.RemoveBackground == 1,
+		Image:            file,
+		UserNIK:          &nik,
+	}
+	if req.IsActive != nil {
+		in.IsActive = *req.IsActive
+	}
+
+	data, err := h.svc.Save(c.Request.Context(), in, &id)
+	if errors.Is(err, apperror.ErrNotFound) {
+		response.NotFound(c)
 		return
 	}
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, data)
 }
 
 func (h *HomeBannerHandler) Activate(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, "ID tidak valid"))
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
 
-	nik := c.GetString("nik")
-	isActive := uint8(1)
-	req := dto.HomeBannerRequest{}
-
-	// Ambil data existing dulu
-	existing, err := h.service.GetByID(id)
-	if err == apperror.ErrNotFound {
-		c.JSON(http.StatusNotFound, response.Error(404, err.Error()))
+	nik := c.GetString(middleware.CtxUserNIK)
+	if err := h.svc.Activate(c.Request.Context(), id, &nik); err != nil {
+		if errors.Is(err, apperror.ErrNotFound) {
+			response.NotFound(c)
+			return
+		}
+		response.Failed(c, err)
 		return
 	}
-
-	req.Title = existing.Title
-	req.Description = existing.Description
-	req.ButtonLabel = existing.ButtonLabel
-	req.DocumentURL = existing.DocumentURL
-	req.IsActive = &isActive
-
-	data, err := h.service.Update(id, req, nil, h.uploadDir, nik)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
-		return
-	}
-	c.JSON(http.StatusOK, response.Success(data))
+	response.Success(c, nil)
 }
 
 func (h *HomeBannerHandler) Delete(c *gin.Context) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		c.JSON(http.StatusBadRequest, response.Error(400, "ID tidak valid"))
+	id, ok := parseID(c)
+	if !ok {
 		return
 	}
 
-	if err := h.service.Delete(id, h.uploadDir); err == apperror.ErrNotFound {
-		c.JSON(http.StatusNotFound, response.Error(404, err.Error()))
-		return
-	} else if err != nil {
-		c.JSON(http.StatusInternalServerError, response.Error(500, err.Error()))
+	if err := h.svc.Delete(c.Request.Context(), id); err != nil {
+		if errors.Is(err, apperror.ErrNotFound) {
+			response.NotFound(c)
+			return
+		}
+		response.Failed(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, response.Success("Banner berhasil dihapus"))
+	response.Success(c, nil)
 }

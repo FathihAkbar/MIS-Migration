@@ -1,19 +1,23 @@
 package repository
 
 import (
+	"context"
+	"errors"
 	"mis-content-service/internal/model"
+	"mis-content-service/pkg/apperror"
+	"time"
 
 	"gorm.io/gorm"
 )
 
 type HomeBannerRepository interface {
-	FindActive() (*model.HomeBanner, error)
-	FindAll() ([]model.HomeBanner, error)
-	FindByID(id uint64) (*model.HomeBanner, error)
-	Create(banner *model.HomeBanner) error
-	Update(banner *model.HomeBanner) error
-	DeactivateAll(excludeID uint64) error
-	Delete(banner *model.HomeBanner) error
+	WithTx(tx *gorm.DB) HomeBannerRepository
+	FindActive(ctx context.Context) (*model.HomeBanner, error)
+	FindAll(ctx context.Context) ([]model.HomeBanner, error)
+	FindByID(ctx context.Context, id uint64) (*model.HomeBanner, error)
+	Save(ctx context.Context, m *model.HomeBanner) error
+	DeactivateOthers(ctx context.Context, exceptID uint64) error
+	Delete(ctx context.Context, id uint64) error
 }
 
 type homeBannerRepository struct {
@@ -24,47 +28,62 @@ func NewHomeBannerRepository(db *gorm.DB) HomeBannerRepository {
 	return &homeBannerRepository{db: db}
 }
 
-func (r *homeBannerRepository) FindActive() (*model.HomeBanner, error) {
-	var banner model.HomeBanner
-	err := r.db.Where("is_active = ?", 1).
-		Order("updated_at DESC, id DESC").
-		First(&banner).Error
-	if err != nil {
+func (r *homeBannerRepository) WithTx(tx *gorm.DB) HomeBannerRepository {
+	return &homeBannerRepository{db: tx}
+}
+
+func (r *homeBannerRepository) FindActive(ctx context.Context) (*model.HomeBanner, error) {
+	var m model.HomeBanner
+	res := r.db.WithContext(ctx).Where("is_active = ?", 1).
+		Order("updated_at DESC, id DESC").Limit(1).Find(&m)
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
+	}
+	return &m, nil
+}
+
+func (r *homeBannerRepository) FindAll(ctx context.Context) ([]model.HomeBanner, error) {
+	out := make([]model.HomeBanner, 0)
+	err := r.db.WithContext(ctx).Order("is_active DESC, updated_at DESC, id DESC").Find(&out).Error
+	return out, err
+}
+
+func (r *homeBannerRepository) FindByID(ctx context.Context, id uint64) (*model.HomeBanner, error) {
+	var m model.HomeBanner
+	if err := r.db.WithContext(ctx).First(&m, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, apperror.ErrNotFound
+		}
 		return nil, err
 	}
-	return &banner, nil
+	return &m, nil
 }
 
-func (r *homeBannerRepository) FindAll() ([]model.HomeBanner, error) {
-	var banners []model.HomeBanner
-	err := r.db.Order("is_active DESC, updated_at DESC, id DESC").
-		Find(&banners).Error
-	return banners, err
+func (r *homeBannerRepository) Save(ctx context.Context, m *model.HomeBanner) error {
+	return r.db.WithContext(ctx).Save(m).Error
 }
 
-func (r *homeBannerRepository) FindByID(id uint64) (*model.HomeBanner, error) {
-	var banner model.HomeBanner
-	err := r.db.First(&banner, id).Error
-	if err != nil {
-		return nil, err
+func (r *homeBannerRepository) DeactivateOthers(ctx context.Context, exceptID uint64) error {
+	q := r.db.WithContext(ctx).Model(&model.HomeBanner{}).Where("is_active = ?", 1)
+	if exceptID > 0 {
+		q = q.Where("id <> ?", exceptID)
 	}
-	return &banner, nil
+	return q.Updates(map[string]any{
+		"is_active":  0,
+		"updated_at": time.Now(),
+	}).Error
 }
 
-func (r *homeBannerRepository) Create(banner *model.HomeBanner) error {
-	return r.db.Create(banner).Error
-}
-
-func (r *homeBannerRepository) Update(banner *model.HomeBanner) error {
-	return r.db.Save(banner).Error
-}
-
-func (r *homeBannerRepository) DeactivateAll(excludeID uint64) error {
-	return r.db.Model(&model.HomeBanner{}).
-		Where("is_active = ? AND id != ?", 1, excludeID).
-		Update("is_active", 0).Error
-}
-
-func (r *homeBannerRepository) Delete(banner *model.HomeBanner) error {
-	return r.db.Delete(banner).Error
+func (r *homeBannerRepository) Delete(ctx context.Context, id uint64) error {
+	res := r.db.WithContext(ctx).Delete(&model.HomeBanner{}, id)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return apperror.ErrNotFound
+	}
+	return nil
 }

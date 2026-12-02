@@ -3,14 +3,16 @@ package model
 import "time"
 
 type Announcement struct {
-	ID          uint64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	TagType     string     `gorm:"size:10;default:'info'" json:"tag_type"`
-	Title       string     `gorm:"size:150;not null" json:"title"`
-	Description string     `gorm:"type:text;not null" json:"description"`
-	PublishedAt string     `gorm:"type:date;not null" json:"published_at"`
-	IsActive    uint8      `gorm:"default:1" json:"is_active"`
-	SortOrder   int        `gorm:"default:0" json:"sort_order"`
-	CreatedBy   *uint64    `json:"created_by"`
-	CreatedAt   *time.Time `json:"created_at"`
-	UpdatedAt   *time.Time `json:"updated_at"`
+	ID          uint64    `gorm:"column:id;primaryKey"`
+	TagType     string    `gorm:"column:tag_type"`
+	Title       string    `gorm:"column:title"`
+	Description string    `gorm:"column:description"`
+	PublishedAt time.Time `gorm:"column:published_at;type:date"`
+	IsActive    int16     `gorm:"column:is_active"`
+	SortOrder   int       `gorm:"column:sort_order"`
+	CreatedBy   *int64    `gorm:"column:created_by"`
+	CreatedAt   time.Time `gorm:"column:created_at;autoCreateTime"`
+	UpdatedAt   time.Time `gorm:"column:updated_at;autoUpdateTime"`
 }
+
+func (Announcement) TableName() string { return "announcements" }

@@ -1,193 +1,176 @@
 package service
 
 import (
+	"context"
+	"mime/multipart"
 	"mis-content-service/internal/dto"
 	"mis-content-service/internal/model"
 	"mis-content-service/internal/repository"
-	"mis-content-service/pkg/apperror"
 	"mis-content-service/pkg/storage"
-	"mime/multipart"
 	"time"
 
 	"gorm.io/gorm"
 )
 
+type SaveBannerInput struct {
+	Title            string
+	Description      string
+	ButtonLabel      *string
+	DocumentURL      *string
+	IsActive         int16
+	RemoveBackground bool
+	Image            *multipart.FileHeader
+	UserNIK          *string
+}
+
 type HomeBannerService interface {
-	GetActive() (*dto.HomeBannerResponse, error)
-	GetAll() ([]dto.HomeBannerResponse, error)
-	GetByID(id uint64) (*dto.HomeBannerResponse, error)
-	Create(req dto.HomeBannerRequest, file *multipart.FileHeader, uploadDir string, nik string) (*dto.HomeBannerResponse, error)
-	Update(id uint64, req dto.HomeBannerRequest, file *multipart.FileHeader, uploadDir string, nik string) (*dto.HomeBannerResponse, error)
-	Delete(id uint64, uploadDir string) error
+	GetActive(ctx context.Context) (any, error)
+	GetAll(ctx context.Context) ([]dto.HomeBannerResponse, error)
+	GetByID(ctx context.Context, id uint64) (*dto.HomeBannerResponse, error)
+	Save(ctx context.Context, in SaveBannerInput, id *uint64) (*dto.HomeBannerResponse, error)
+	Activate(ctx context.Context, id uint64, userNIK *string) error
+	Delete(ctx context.Context, id uint64) error
 }
 
 type homeBannerService struct {
-	repo repository.HomeBannerRepository
-	db   *gorm.DB
+	db        *gorm.DB
+	repo      repository.HomeBannerRepository
+	uploadDir string
 }
 
-func NewHomeBannerService(repo repository.HomeBannerRepository, db *gorm.DB) HomeBannerService {
-	return &homeBannerService{repo: repo, db: db}
+func NewHomeBannerService(repo repository.HomeBannerRepository, db *gorm.DB, uploadDir string) HomeBannerService {
+	return &homeBannerService{repo: repo, db: db, uploadDir: uploadDir}
 }
 
-func (s *homeBannerService) GetActive() (*dto.HomeBannerResponse, error) {
-	banner, err := s.repo.FindActive()
-	if err != nil {
-		// Fallback kalau tidak ada banner aktif
-		defaultURL := "/images/banner-ketentuan-data.jpg"
-		defaultLabel := "Download Dokumen"
-		defaultDocURL := "https://drive.google.com/file/d/1aXgoI3ctIhMr8dWQXSlLBw01uD85gg3T/view"
-		return &dto.HomeBannerResponse{
-			Title:              "Ketentuan Penyediaan Data\nPerusahaan",
-			Description:        "Seluruh proses permintaan, penyediaan, dan pertukaran data wajib mengikuti Surat Edaran Nomor 65/SE. Silakan pelajari panduan sebelum mengajukan permintaan data.",
-			ButtonLabel:        &defaultLabel,
-			DocumentURL:        &defaultDocURL,
-			BackgroundImageURL: defaultURL,
-		}, nil
+const defaultButtonLabel = "Download Dokumen"
+
+func (s *homeBannerService) GetActive(ctx context.Context) (any, error) {
+	banner, err := s.repo.FindActive(ctx)
+	if err != nil || banner == nil {
+		return dto.DefaultBanner, nil
 	}
-	return toHomeBannerResponse(banner), nil
+	resp := dto.NewHomeBannerResponse(*banner)
+	return resp, nil
 }
 
-func (s *homeBannerService) GetAll() ([]dto.HomeBannerResponse, error) {
-	banners, err := s.repo.FindAll()
+func (s *homeBannerService) GetAll(ctx context.Context) ([]dto.HomeBannerResponse, error) {
+	banners, err := s.repo.FindAll(ctx)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]dto.HomeBannerResponse, 0)
+	out := make([]dto.HomeBannerResponse, 0)
 	for _, b := range banners {
-		result = append(result, *toHomeBannerResponse(&b))
+		out = append(out, dto.NewHomeBannerResponse(b))
 	}
-	return result, nil
+	return out, nil
 }
 
-func (s *homeBannerService) GetByID(id uint64) (*dto.HomeBannerResponse, error) {
-	banner, err := s.repo.FindByID(id)
+func (s *homeBannerService) GetByID(ctx context.Context, id uint64) (*dto.HomeBannerResponse, error) {
+	banner, err := s.repo.FindByID(ctx, id)
 	if err != nil {
-		return nil, apperror.ErrNotFound
-	}
-	return toHomeBannerResponse(banner), nil
-}
-
-func (s *homeBannerService) Create(req dto.HomeBannerRequest, file *multipart.FileHeader, uploadDir string, nik string) (*dto.HomeBannerResponse, error) {
-	defaultLabel := "Download Dokumen"
-	banner := &model.HomeBanner{
-		Title:       req.Title,
-		Description: req.Description,
-		ButtonLabel: &defaultLabel,
-		DocumentURL: req.DocumentURL,
-		IsActive:    0,
-		CreatedBy:   &nik,
-	}
-
-	if req.ButtonLabel != nil && *req.ButtonLabel != "" {
-		banner.ButtonLabel = req.ButtonLabel
-	}
-
-	if req.IsActive != nil {
-		banner.IsActive = *req.IsActive
-	}
-
-	// Handle file upload
-	var newFilename string
-	if file != nil {
-		filename, err := storage.SaveFile(file, uploadDir)
-		if err != nil {
-			return nil, err
-		}
-		newFilename = filename
-		banner.BackgroundImage = &newFilename
-	}
-
-	// Transaksi
-	err := s.db.Transaction(func(tx *gorm.DB) error {
-		if banner.IsActive == 1 {
-			if err := s.repo.DeactivateAll(0); err != nil {
-				return err
-			}
-		}
-		return s.repo.Create(banner)
-	})
-
-	if err != nil {
-		// Rollback: hapus file yang sudah diupload
-		if newFilename != "" {
-			storage.DeleteFile(uploadDir, newFilename)
-		}
 		return nil, err
 	}
-
-	return toHomeBannerResponse(banner), nil
+	resp := dto.NewHomeBannerResponse(*banner)
+	return &resp, nil
 }
 
-func (s *homeBannerService) Update(id uint64, req dto.HomeBannerRequest, file *multipart.FileHeader, uploadDir string, nik string) (*dto.HomeBannerResponse, error) {
-	banner, err := s.repo.FindByID(id)
-	if err != nil {
-		return nil, apperror.ErrNotFound
-	}
-
-	oldImage := ""
-	if banner.BackgroundImage != nil {
-		oldImage = *banner.BackgroundImage
-	}
-
-	banner.Title = req.Title
-	banner.Description = req.Description
-	banner.DocumentURL = req.DocumentURL
-	banner.UpdatedBy = &nik
-
-	defaultLabel := "Download Dokumen"
-	if req.ButtonLabel != nil && *req.ButtonLabel != "" {
-		banner.ButtonLabel = req.ButtonLabel
-	} else {
-		banner.ButtonLabel = &defaultLabel
-	}
-
-	if req.IsActive != nil {
-		banner.IsActive = *req.IsActive
-	}
-
-	// Handle file upload
-	var newFilename string
-	if file != nil {
-		filename, err := storage.SaveFile(file, uploadDir)
+func (s *homeBannerService) Save(ctx context.Context, in SaveBannerInput, id *uint64) (*dto.HomeBannerResponse, error) {
+	banner := &model.HomeBanner{}
+	if id != nil {
+		found, err := s.repo.FindByID(ctx, *id)
 		if err != nil {
 			return nil, err
 		}
-		newFilename = filename
-		banner.BackgroundImage = &newFilename
-	} else if req.RemoveBackground != nil && *req.RemoveBackground == 1 {
+		banner = found
+	}
+
+	oldImage := banner.BackgroundImage
+
+	label := defaultButtonLabel
+	if in.ButtonLabel != nil && *in.ButtonLabel != "" {
+		label = *in.ButtonLabel
+	}
+
+	banner.Title = in.Title
+	banner.Description = in.Description
+	banner.ButtonLabel = &label
+	banner.DocumentURL = in.DocumentURL
+	banner.IsActive = in.IsActive
+
+	if id != nil {
+		banner.UpdatedBy = in.UserNIK
+	} else {
+		banner.CreatedBy = in.UserNIK
+	}
+
+	// Handle file upload
+	var newImage *string
+	if in.Image != nil {
+		name, err := storage.SaveFile(in.Image, s.uploadDir)
+		if err != nil {
+			return nil, err
+		}
+		newImage = &name
+		banner.BackgroundImage = newImage
+	} else if in.RemoveBackground {
 		banner.BackgroundImage = nil
 	}
 
 	// Transaksi
-	err = s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		r := s.repo.WithTx(tx)
 		if banner.IsActive == 1 {
-			if err := s.repo.DeactivateAll(id); err != nil {
+			exceptID := uint64(0)
+			if id != nil {
+				exceptID = *id
+			}
+			if err := r.DeactivateOthers(ctx, exceptID); err != nil {
 				return err
 			}
 		}
-		return s.repo.Update(banner)
+		return r.Save(ctx, banner)
 	})
 
 	if err != nil {
-		if newFilename != "" {
-			storage.DeleteFile(uploadDir, newFilename)
+		if newImage != nil {
+			storage.DeleteFile(s.uploadDir, *newImage)
 		}
 		return nil, err
 	}
 
 	// Hapus file lama kalau diganti
-	if oldImage != "" && newFilename != "" && oldImage != newFilename {
-		storage.DeleteFile(uploadDir, oldImage)
+	if oldImage != nil && (banner.BackgroundImage == nil || *oldImage != *banner.BackgroundImage) {
+		storage.DeleteFile(s.uploadDir, *oldImage)
 	}
 
-	return toHomeBannerResponse(banner), nil
+	resp := dto.NewHomeBannerResponse(*banner)
+	return &resp, nil
 }
 
-func (s *homeBannerService) Delete(id uint64, uploadDir string) error {
-	banner, err := s.repo.FindByID(id)
+func (s *homeBannerService) Activate(ctx context.Context, id uint64, userNIK *string) error {
+	_, err := s.repo.FindByID(ctx, id)
 	if err != nil {
-		return apperror.ErrNotFound
+		return err
+	}
+
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		r := s.repo.WithTx(tx)
+		if err := r.DeactivateOthers(ctx, id); err != nil {
+			return err
+		}
+		fields := map[string]any{
+			"is_active":  1,
+			"updated_by": userNIK,
+			"updated_at": time.Now(),
+		}
+		return tx.Model(&model.HomeBanner{}).Where("id = ?", id).Updates(fields).Error
+	})
+}
+
+func (s *homeBannerService) Delete(ctx context.Context, id uint64) error {
+	banner, err := s.repo.FindByID(ctx, id)
+	if err != nil {
+		return err
 	}
 
 	oldImage := ""
@@ -195,44 +178,10 @@ func (s *homeBannerService) Delete(id uint64, uploadDir string) error {
 		oldImage = *banner.BackgroundImage
 	}
 
-	if err := s.repo.Delete(banner); err != nil {
+	if err := s.repo.Delete(ctx, id); err != nil {
 		return err
 	}
 
-	storage.DeleteFile(uploadDir, oldImage)
+	storage.DeleteFile(s.uploadDir, oldImage)
 	return nil
-}
-
-// Helper: convert model ke response DTO
-func toHomeBannerResponse(b *model.HomeBanner) *dto.HomeBannerResponse {
-	resp := &dto.HomeBannerResponse{
-		ID:          &b.ID,
-		Title:       b.Title,
-		Description: b.Description,
-		ButtonLabel: b.ButtonLabel,
-		DocumentURL: b.DocumentURL,
-		BackgroundImage: b.BackgroundImage,
-		IsActive:    &b.IsActive,
-		CreatedBy:   b.CreatedBy,
-		UpdatedBy:   b.UpdatedBy,
-	}
-
-	// Format timestamp
-	if b.CreatedAt != nil {
-		t := b.CreatedAt.In(time.FixedZone("Asia/Jakarta", 7*60*60)).Format("2006-01-02 15:04:05")
-		resp.CreatedAt = &t
-	}
-	if b.UpdatedAt != nil {
-		t := b.UpdatedAt.In(time.FixedZone("Asia/Jakarta", 7*60*60)).Format("2006-01-02 15:04:05")
-		resp.UpdatedAt = &t
-	}
-
-	// Background image URL
-	if b.BackgroundImage == nil || *b.BackgroundImage == "" {
-		resp.BackgroundImageURL = "/images/banner-ketentuan-data.jpg"
-	} else {
-		resp.BackgroundImageURL = "/images/home-banner/" + *b.BackgroundImage
-	}
-
-	return resp
 }

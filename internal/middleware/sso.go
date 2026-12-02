@@ -2,21 +2,19 @@ package middleware
 
 import (
 	"mis-content-service/pkg/response"
-	"net/http"
 
 	"github.com/gin-gonic/gin"
 )
 
-// SSO middleware sederhana untuk development
-// Nanti diganti dengan validasi SSO yang sebenarnya
+const CtxUserNIK = "user_nik"
+
 func SSO() gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// Ambil NIK dari header (sementara untuk dev)
 		nik := c.GetHeader("X-NIK")
 		if nik == "" {
-			nik = "00000000" // default NIK untuk development
+			nik = "00000000"
 		}
-		c.Set("nik", nik)
+		c.Set(CtxUserNIK, nik)
 		c.Next()
 	}
 }
@@ -25,7 +23,7 @@ func Auth() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		token := c.GetHeader("Authorization")
 		if token == "" {
-			c.AbortWithStatusJSON(http.StatusUnauthorized, response.Error(401, "Unauthorized"))
+			response.Unauthorized(c)
 			return
 		}
 		c.Next()
