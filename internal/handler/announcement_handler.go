@@ -6,7 +6,7 @@ import (
 	"mis-content-service/internal/service"
 	"mis-content-service/pkg/apperror"
 	"mis-content-service/pkg/response"
-	"strconv"
+	"mis-content-service/pkg/validator"
 
 	"github.com/gin-gonic/gin"
 )
@@ -55,13 +55,24 @@ func (h *AnnouncementHandler) GetByID(c *gin.Context) {
 }
 
 func (h *AnnouncementHandler) Create(c *gin.Context) {
-	var req dto.AnnouncementRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	// Bind JSON ke map dulu untuk validasi manual
+	var raw map[string]any
+	if err := c.ShouldBindJSON(&raw); err != nil {
 		response.ValidationError(c, map[string][]string{
 			"error": {err.Error()},
 		})
 		return
 	}
+
+	// Validasi format Laravel
+	errs := validator.ValidateAnnouncement(raw)
+	if len(errs) > 0 {
+		response.ValidationError(c, errs)
+		return
+	}
+
+	// Convert map ke DTO
+	req := mapToAnnouncementRequest(raw)
 
 	if err := h.svc.Create(c.Request.Context(), req); err != nil {
 		response.Failed(c, err)
@@ -76,13 +87,21 @@ func (h *AnnouncementHandler) Update(c *gin.Context) {
 		return
 	}
 
-	var req dto.AnnouncementRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	var raw map[string]any
+	if err := c.ShouldBindJSON(&raw); err != nil {
 		response.ValidationError(c, map[string][]string{
 			"error": {err.Error()},
 		})
 		return
 	}
+
+	errs := validator.ValidateAnnouncement(raw)
+	if len(errs) > 0 {
+		response.ValidationError(c, errs)
+		return
+	}
+
+	req := mapToAnnouncementRequest(raw)
 
 	if err := h.svc.Update(c.Request.Context(), id, req); err != nil {
 		if errors.Is(err, apperror.ErrNotFound) {
@@ -112,11 +131,34 @@ func (h *AnnouncementHandler) Delete(c *gin.Context) {
 	response.Success(c, nil)
 }
 
-func parseID(c *gin.Context) (uint64, bool) {
-	id, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil || id == 0 {
-		response.NotFound(c)
-		return 0, false
+// Helper: convert map ke AnnouncementRequest
+func mapToAnnouncementRequest(raw map[string]any) dto.AnnouncementRequest {
+	req := dto.AnnouncementRequest{}
+
+	if v, ok := raw["tag_type"].(string); ok {
+		req.TagType = v
 	}
-	return id, true
+	if v, ok := raw["title"].(string); ok {
+		req.Title = v
+	}
+	if v, ok := raw["description"].(string); ok {
+		req.Description = v
+	}
+	if v, ok := raw["published_at"].(string); ok {
+		req.PublishedAt = v
+	}
+	if v, ok := raw["is_active"].(float64); ok {
+		isActive := int16(v)
+		req.IsActive = &isActive
+	}
+	if v, ok := raw["sort_order"].(float64); ok {
+		sortOrder := int(v)
+		req.SortOrder = &sortOrder
+	}
+	if v, ok := raw["created_by"].(float64); ok {
+		createdBy := int64(v)
+		req.CreatedBy = &createdBy
+	}
+
+	return req
 }
